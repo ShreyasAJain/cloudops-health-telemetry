@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CloudOps Health Telemetry Platform</title>
+  <style>
+    :root { --bg:#0b1120; --card:#111827; --border:#1f2937; --text:#f3f4f6; --muted:#9ca3af; --accent:#38bdf8; --danger:#f87171; --ok:#34d399; }
+    * { box-sizing:border-box; }
+    body { margin:0; font-family:system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--text); }
+    header { display:flex; justify-content:space-between; align-items:center; padding:1rem 2rem; border-bottom:1px solid var(--border); flex-wrap:wrap; gap:1rem; }
+    h1 { margin:0; font-size:1.25rem; }
+    .sub { color:var(--muted); font-size:0.85rem; }
+    main { max-width:1100px; margin:0 auto; padding:1.5rem; }
+    .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:1rem; margin-bottom:1.5rem; }
+    .card { background:var(--card); border:1px solid var(--border); border-radius:10px; padding:1rem 1.2rem; }
+    .label { color:var(--muted); font-size:0.8rem; text-transform:uppercase; letter-spacing:0.04em; }
+    .val { font-size:1.9rem; font-weight:700; margin-top:0.35rem; }
+    .btn { background:var(--accent); color:#062033; border:none; padding:0.55rem 0.95rem; border-radius:7px; font-weight:600; cursor:pointer; }
+    .btn-danger { background:var(--danger); color:#2a0606; }
+    .actions { display:flex; gap:0.6rem; flex-wrap:wrap; }
+    table { width:100%; border-collapse:collapse; font-size:0.9rem; }
+    th, td { text-align:left; padding:0.6rem; border-bottom:1px solid var(--border); }
+    th { color:var(--muted); font-weight:500; }
+    .badge { padding:0.2rem 0.55rem; border-radius:999px; font-size:0.75rem; font-weight:600; }
+    .badge-ok { background:#064e3b; color:var(--ok); }
+    .badge-alert { background:#7f1d1d; color:var(--danger); }
+    .chart { width:100%; height:130px; margin-top:0.5rem; }
+    .two { display:grid; grid-template-columns:1.4fr 1fr; gap:1rem; margin-bottom:1.5rem; }
+    @media (max-width:800px) { .two { grid-template-columns:1fr; } }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>CloudOps Health Telemetry Platform</h1>
+      <div class="sub">Real-time wearable vitals · FastAPI + MQTT + PostgreSQL + AWS CloudWatch</div>
+    </div>
+    <div class="actions">
+      <button class="btn" onclick="sendSample(false)">Send Normal Reading</button>
+      <button class="btn btn-danger" onclick="sendSample(true)">Simulate SOS Alert</button>
+    </div>
+  </header>
+
+  <main>
+    <div class="grid">
+      <div class="card"><div class="label">Heart Rate</div><div class="val" id="hr">-- bpm</div></div>
+      <div class="card"><div class="label">SpO₂</div><div class="val" id="spo2">-- %</div></div>
+      <div class="card"><div class="label">Body Temp</div><div class="val" id="temp">-- °C</div></div>
+      <div class="card"><div class="label">Active Alerts</div><div class="val" id="alerts">0</div></div>
+    </div>
+
+    <div class="two">
+      <div class="card">
+        <div class="label">Heart Rate Trend (Recent Readings)</div>
+        <svg id="trend" class="chart" viewBox="0 0 500 120"></svg>
+      </div>
+      <div class="card">
+        <div class="label">Recent SOS &amp; Threshold Alerts</div>
+        <div id="alertList" style="margin-top:0.6rem; font-size:0.88rem; color:var(--muted);">No alerts recorded.</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="label" style="margin-bottom:0.5rem;">Telemetry Log</div>
+      <table>
+        <thead>
+          <tr><th>Device</th><th>HR (bpm)</th><th>SpO₂ (%)</th><th>Temp (°C)</th><th>Steps</th><th>Status</th><th>Time</th></tr>
+        </thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+  </main>
+
+  <script>
+    async function refresh() {
+      const [sumRes, listRes, alertRes] = await Promise.all([
+        fetch('/api/v1/summary'),
+        fetch('/api/v1/telemetry?limit=20'),
+        fetch('/api/v1/alerts?limit=6')
+      ]);
+      const summary = await sumRes.json();
+      const readings = await listRes.json();
+      const alerts = await alertRes.json();
+
+      if (summary.latest) {
+        document.getElementById('hr').textContent = `${summary.latest.heart_rate_bpm} bpm`;
+        document.getElementById('spo2').textContent = `${summary.latest.spo2_pct.toFixed(1)} %`;
+        document.getElementById('temp').textContent = `${summary.latest.temperature_c.toFixed(1)} °C`;
+      }
+      document.getElementById('alerts').textContent = summary.active_alerts;
+
+      const rows = document.getElementById('rows');
+      rows.innerHTML = readings.map(r => `
+        <tr>
+          <td>${r.device_id}</td>
+          <td>${r.heart_rate_bpm}</td>
+          <td>${r.spo2_pct.toFixed(1)}</td>
+          <td>${r.temperature_c.toFixed(1)}</td>
+          <td>${r.step_count}</td>
+          <td><span class="badge ${r.sos_triggered ? 'badge-alert' : 'badge-ok'}">${r.sos_triggered ? 'ALERT' : 'OK'}</span></td>
+          <td>${new Date(r.recorded_at).toLocaleTimeString()}</td>
+        </tr>`).join('');
+
+      const alertList = document.getElementById('alertList');
+      alertList.innerHTML = alerts.length
+        ? alerts.map(a => `<div style="margin-bottom:0.5rem;color:#fca5a5;"><strong>${a.device_id}</strong>: ${a.alert_reason}</div>`).join('')
+        : 'No alerts recorded.';
+
+      drawChart(readings.slice().reverse());
+    }
+
+    function drawChart(data) {
+      const svg = document.getElementById('trend');
+      if (data.length < 2) { svg.innerHTML = ''; return; }
+      const hrs = data.map(d => d.heart_rate_bpm);
+      const min = Math.min(...hrs, 50), max = Math.max(...hrs, 120);
+      const pts = data.map((d, i) => {
+        const x = (i / (data.length - 1)) * 480 + 10;
+        const y = 110 - ((d.heart_rate_bpm - min) / Math.max(1, max - min)) * 95;
+        return `${x.toFixed(1)},${y.toFixed(1)}`;
+      }).join(' ');
+      svg.innerHTML = `<polyline fill="none" stroke="#38bdf8" stroke-width="3" points="${pts}" />`;
+    }
+
+    async function sendSample(triggerAlert) {
+      const payload = triggerAlert
+        ? { device_id: 'wearable-01', heart_rate_bpm: 148, spo2_pct: 89.5, temperature_c: 39.1, step_count: 4210, sos_button: true }
+        : { device_id: 'wearable-01', heart_rate_bpm: 70 + Math.floor(Math.random() * 18), spo2_pct: 97 + Math.random() * 2.5, temperature_c: 36.4 + Math.random() * 0.6, step_count: 3500 + Math.floor(Math.random() * 900), sos_button: false };
+      await fetch('/api/v1/telemetry', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+      refresh();
+    }
+
+    refresh();
+    setInterval(refresh, 5000);
+  </script>
+</body>
+</html>
