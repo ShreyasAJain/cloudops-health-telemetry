@@ -8,8 +8,10 @@ services:
       MQTT_BROKER_HOST: mqtt
       MQTT_BROKER_PORT: "1883"
     depends_on:
-      - db
-      - mqtt
+      db:
+        condition: service_healthy
+      mqtt:
+        condition: service_started
 
   db:
     image: postgres:16-alpine
@@ -17,6 +19,11 @@ services:
       POSTGRES_USER: health
       POSTGRES_PASSWORD: health
       POSTGRES_DB: telemetry
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U health -d telemetry"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
     volumes:
       - pgdata:/var/lib/postgresql/data
 
